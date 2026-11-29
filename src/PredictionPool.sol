@@ -63,6 +63,7 @@ contract PredictionPool is Ownable2Step {
     error PoolAlreadyInitialized();
     error InitialDepositMismatch();
     error FeeOnTransferNotSupported();
+    error InitialDepositTooSmall();
 
     event OracleUpdated(address indexed previousOracle, address indexed newOracle);
     event PoolInitialized(
@@ -165,6 +166,8 @@ contract PredictionPool is Ownable2Step {
 
         uint256 bullDeposit = initialDeposit_ / 2;
         uint256 bearDeposit = initialDeposit_ - bullDeposit;
+        // An empty coin is priced at par, so its first buyer would take its whole reserve.
+        if (bullDeposit == 0) revert InitialDepositTooSmall();
         if (initialDeposit_ > 0) {
             uint256 balBefore = baseToken.balanceOf(address(this));
             baseToken.safeTransferFrom(msg.sender, address(this), initialDeposit_);
