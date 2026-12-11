@@ -118,40 +118,42 @@ contract PredictionPool is Ownable2Step {
         previousPrice = IOracle(config.oracle).readValue();
 
         bullCoin = Coin(
-            ICoinFactory(config.coinFactory).createCoin(
-                abi.encode(
-                    CoinConfig({
-                        name: config.bullName,
-                        symbol: config.bullSymbol,
-                        asset: config.baseToken,
-                        vaultCreator: config.vaultCreator,
-                        predictionPool: address(this),
-                        accumulatorVault: config.accumulatorVault,
-                        mintFee: config.mintFee,
-                        burnFee: config.burnFee,
-                        creatorFee: config.creatorFee,
-                        devFee: config.devFee
-                    })
+            ICoinFactory(config.coinFactory)
+                .createCoin(
+                    abi.encode(
+                        CoinConfig({
+                            name: config.bullName,
+                            symbol: config.bullSymbol,
+                            asset: config.baseToken,
+                            vaultCreator: config.vaultCreator,
+                            predictionPool: address(this),
+                            accumulatorVault: config.accumulatorVault,
+                            mintFee: config.mintFee,
+                            burnFee: config.burnFee,
+                            creatorFee: config.creatorFee,
+                            devFee: config.devFee
+                        })
+                    )
                 )
-            )
         );
         bearCoin = Coin(
-            ICoinFactory(config.coinFactory).createCoin(
-                abi.encode(
-                    CoinConfig({
-                        name: config.bearName,
-                        symbol: config.bearSymbol,
-                        asset: config.baseToken,
-                        vaultCreator: config.vaultCreator,
-                        predictionPool: address(this),
-                        accumulatorVault: config.accumulatorVault,
-                        mintFee: config.mintFee,
-                        burnFee: config.burnFee,
-                        creatorFee: config.creatorFee,
-                        devFee: config.devFee
-                    })
+            ICoinFactory(config.coinFactory)
+                .createCoin(
+                    abi.encode(
+                        CoinConfig({
+                            name: config.bearName,
+                            symbol: config.bearSymbol,
+                            asset: config.baseToken,
+                            vaultCreator: config.vaultCreator,
+                            predictionPool: address(this),
+                            accumulatorVault: config.accumulatorVault,
+                            mintFee: config.mintFee,
+                            burnFee: config.burnFee,
+                            creatorFee: config.creatorFee,
+                            devFee: config.devFee
+                        })
+                    )
                 )
-            )
         );
         bullCoin.setOtherCoin(address(bearCoin));
         bearCoin.setOtherCoin(address(bullCoin));
@@ -301,7 +303,8 @@ contract PredictionPool is Ownable2Step {
     function _checkOracle(address oracle_) internal view {
         if (oracle_ == address(0) || oracle_.code.length == 0) revert InvalidOracle();
         try IOracle(oracle_).readValue() returns (uint256) { }
-        catch { revert InvalidOracle(); }
+        catch {
+            revert InvalidOracle();
+        }
     }
-
 }
