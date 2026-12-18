@@ -228,6 +228,9 @@ contract PredictionPool is Ownable2Step {
         if (denominator == 0) return;
 
         uint256 bullTarget = Math.mulDiv(totalReserves, adjustedBull, denominator);
+        // A side left with 0 reserve gets 0 from every later rebalance, so keep 1 wei.
+        if (bullTarget == 0 && bullBefore > 0) bullTarget = 1;
+        else if (bullTarget == totalReserves && bearBefore > 0) bullTarget = totalReserves - 1;
         uint256 transferAmount;
         bool toBull = bullTarget > bullBefore;
         if (toBull) {

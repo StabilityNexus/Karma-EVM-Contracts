@@ -301,6 +301,30 @@ contract PoolSystemTest is Test {
         assertEq(pool.previousPrice(), 1e18);
     }
 
+    function test_rebalanceKeepsBearReserveAfterHugeRise() public {
+        initialOracle.setValue(1e30);
+        pool.rebalance();
+        initialOracle.setValue(2e30);
+        pool.rebalance();
+        assertEq(baseToken.balanceOf(address(bear)), 1);
+
+        initialOracle.setValue(1e18);
+        pool.rebalance();
+        assertGt(baseToken.balanceOf(address(bear)), 1);
+    }
+
+    function test_rebalanceKeepsBullReserveAfterHugeFall() public {
+        initialOracle.setValue(1e6);
+        pool.rebalance();
+        initialOracle.setValue(5e5);
+        pool.rebalance();
+        assertEq(baseToken.balanceOf(address(bull)), 1);
+
+        initialOracle.setValue(1e18);
+        pool.rebalance();
+        assertGt(baseToken.balanceOf(address(bull)), 1);
+    }
+
     function _createPoolWithToken(address token) private {
         poolFactory.createPool(
             "FOT pool",
