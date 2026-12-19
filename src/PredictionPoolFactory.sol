@@ -85,8 +85,8 @@ contract PredictionPoolFactory {
         if (config.baseToken == address(0)) revert InvalidAddress();
         _checkOracle(config.oracle);
         if (
-            config.mintFee + config.creatorFee + config.devFee > DENOMINATOR
-                || config.burnFee + config.creatorFee + config.devFee > DENOMINATOR
+            config.mintFee + config.creatorFee + config.devFee >= DENOMINATOR
+                || config.burnFee + config.creatorFee + config.devFee >= DENOMINATOR
         ) revert InvalidFeeConfiguration();
 
         PredictionPool newPool = new PredictionPool(config.vaultCreator, abi.encode(config));

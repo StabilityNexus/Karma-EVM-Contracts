@@ -321,6 +321,24 @@ contract MockFeed is IAggregatorV3 {
             assertGt(baseToken.balanceOf(address(bull)), 1);
         }
 
+        function test_createPool_revertsWhenFeesTakeWholeAmount() public {
+            vm.expectRevert(PredictionPoolFactory.InvalidFeeConfiguration.selector);
+            poolFactory.createPool(
+                "Full fee pool",
+                address(baseToken),
+                address(initialOracle),
+                "Bull",
+                "BULL",
+                "Bear",
+                "BEAR",
+                100_000 - CREATOR_FEE - DEV_FEE,
+                BURN_FEE,
+                CREATOR_FEE,
+                DEV_FEE,
+                0
+            );
+        }
+
         function _createPoolWithToken(address token) private {
             poolFactory.createPool(
                 "FOT pool",
