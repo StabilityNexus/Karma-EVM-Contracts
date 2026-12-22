@@ -339,6 +339,24 @@ contract MockFeed is IAggregatorV3 {
             );
         }
 
+        function test_createPool_revertsWhenBurnFeesTakeWholeAmount() public {
+            vm.expectRevert(PredictionPoolFactory.InvalidFeeConfiguration.selector);
+            poolFactory.createPool(
+                "Full fee pool",
+                address(baseToken),
+                address(initialOracle),
+                "Bull",
+                "BULL",
+                "Bear",
+                "BEAR",
+                MINT_FEE,
+                100_000 - CREATOR_FEE - DEV_FEE,
+                CREATOR_FEE,
+                DEV_FEE,
+                0
+            );
+        }
+
         function _createPoolWithToken(address token) private {
             poolFactory.createPool(
                 "FOT pool",
