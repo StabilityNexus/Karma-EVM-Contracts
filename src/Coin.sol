@@ -29,6 +29,8 @@ contract Coin is ERC20, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public constant DENOMINATOR = 100_000;
+    /// @notice Minimum supply that a sell must leave, in raw coin units.
+    uint256 public constant MINIMUM_SUPPLY = 1_000_000;
 
     IERC20 public immutable asset;
     address public immutable vaultCreator;
@@ -53,6 +55,7 @@ contract Coin is ERC20, ReentrancyGuard {
     error MissingOtherCoin();
     error UnsupportedDecimals();
     error SupplyWouldBecomeZero();
+    error SupplyBelowMinimum();
     error InsufficientReserve();
 
     event Mint(
@@ -220,6 +223,7 @@ contract Coin is ERC20, ReentrancyGuard {
         if (amountCoin == 0) revert ZeroAmount();
         uint256 currentSupply = totalSupply();
         if (amountCoin >= currentSupply) revert SupplyWouldBecomeZero();
+        if (currentSupply - amountCoin < MINIMUM_SUPPLY) revert SupplyBelowMinimum();
         IPoolRebalance(predictionPool).rebalance();
 
         uint256 reserveBefore = asset.balanceOf(address(this));

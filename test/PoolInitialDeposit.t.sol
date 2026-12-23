@@ -82,18 +82,22 @@ contract PoolInitialDepositTest is Test {
         assertEq(pool.bearCoin().totalSupply(), 1e12);
     }
 
-    // Selling is the only way to burn coins, and it always leaves at least 1 wei.
+    // Selling is the only way to burn coins, and it always leaves the minimum supply floor.
     function test_sellingCannotEmptyACoin() public {
         PredictionPool pool = _createPool(1_000e18);
         Coin bull = pool.bullCoin();
         uint256 held = bull.balanceOf(address(this));
+        uint256 floor = bull.MINIMUM_SUPPLY();
         assertEq(bull.totalSupply(), held);
 
         vm.expectRevert(Coin.SupplyWouldBecomeZero.selector);
         bull.sell(held);
 
-        bull.sell(held - 1);
-        assertEq(bull.totalSupply(), 1);
+        vm.expectRevert(Coin.SupplyBelowMinimum.selector);
+        bull.sell(held - floor + 1);
+
+        bull.sell(held - floor);
+        assertEq(bull.totalSupply(), floor);
     }
 
     function test_buyerOfFundedSideGetsOnlyOwnShare() public {
