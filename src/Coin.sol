@@ -97,8 +97,8 @@ contract Coin is ERC20, ReentrancyGuard {
                 || config.vaultCreator == address(this) || config.accumulatorVault == address(this)
         ) revert ZeroAddress();
         if (
-            config.mintFee + config.creatorFee + config.devFee > DENOMINATOR
-                || config.burnFee + config.creatorFee + config.devFee > DENOMINATOR
+            config.mintFee + config.creatorFee + config.devFee >= DENOMINATOR
+                || config.burnFee + config.creatorFee + config.devFee >= DENOMINATOR
         ) revert InvalidFeeConfiguration();
 
         uint8 decimals_ = IERC20Metadata(config.asset).decimals();

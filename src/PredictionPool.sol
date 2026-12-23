@@ -96,8 +96,8 @@ contract PredictionPool is Ownable2Step {
                 || config.coinFactory == address(0)
         ) revert InvalidAddress();
         if (
-            config.mintFee + config.creatorFee + config.devFee > DENOMINATOR
-                || config.burnFee + config.creatorFee + config.devFee > DENOMINATOR
+            config.mintFee + config.creatorFee + config.devFee >= DENOMINATOR
+                || config.burnFee + config.creatorFee + config.devFee >= DENOMINATOR
         ) revert InvalidFeeConfiguration();
         if (IERC20Metadata(config.baseToken).decimals() > 18) revert InvalidAddress();
         _checkOracle(config.oracle);
