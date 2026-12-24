@@ -12,17 +12,18 @@ contract PriceAveragerWrapper {
 
     uint256 public constant DEFAULT_TAU = 124651;
 
-    function update(uint256 price, uint256 weight, uint256 tau) external {
-        state.update(price, weight, tau);
+    function update(uint256 price, uint256 weight, uint256 tau) external returns (uint64) {
+        return state.update(price, weight, tau);
     }
 
     function removeContribution(
         uint256 prevPrice,
         uint256 prevWeight,
         uint64 prevTimestamp,
+        uint64 prevEpoch,
         uint256 tau
     ) external {
-        state.removeContribution(prevPrice, prevWeight, prevTimestamp, tau);
+        state.removeContribution(prevPrice, prevWeight, prevTimestamp, prevEpoch, tau);
     }
 
     function getPrice() external view returns (uint256) {
@@ -104,13 +105,13 @@ contract PriceAveragerTest is Test {
 
     function test_remove_contribution_on_resubmit() public {
         uint64 t0 = uint64(block.timestamp);
-        wrapper.update(100e18, 0.5e18, TAU);
+        uint64 epoch = wrapper.update(100e18, 0.5e18, TAU);
 
         // Fast forward 1 hour
         vm.warp(block.timestamp + 3600);
 
         // Remove old contribution and replace with new price
-        wrapper.removeContribution(100e18, 0.5e18, t0, TAU);
+        wrapper.removeContribution(100e18, 0.5e18, t0, epoch, TAU);
         wrapper.update(200e18, 0.5e18, TAU);
 
         // Since it's the sole contributor, price should be exactly 200
@@ -208,5 +209,326 @@ contract PriceAveragerTest is Test {
 
         wrapper.update(price, weight, TAU);
         wrapper.getPrice();
+    }
+
+    // -- Regression tests for Issue #22 --
+
+    function test_smallContributionPreservesFullPrecision() public {
+        wrapper.update(1e15, 500, TAU);
+
+        (uint256 weightedPrice, uint256 totalWeight,) = wrapper.getState();
+        assertEq(totalWeight, 500 * WAD);
+        assertEq(weightedPrice, 5e17);
+        assertTrue(wrapper.hasPrice());
+        assertEq(wrapper.getPrice(), 1e15);
+    }
+
+    function test_smallContributionDoesNotDiluteAverage() public {
+        wrapper.update(100e18, 1000, TAU);
+        wrapper.update(1e15, 500, TAU);
+
+        uint256 expected = (100e18 * 1000 + 1e15 * 500) / 1500;
+        assertEq(wrapper.getPrice(), expected);
+    }
+
+    function test_removeContributionPreservesSmallRemainingPrice() public {
+        uint64 t0 = uint64(block.timestamp);
+        wrapper.update(1e15, 500, TAU);
+        uint64 epoch = wrapper.update(100e18, 100e18, TAU);
+
+        vm.warp(t0 + 3600);
+        wrapper.removeContribution(100e18, 100e18, t0, epoch, TAU);
+
+        (uint256 weightedPrice, uint256 totalWeight,) = wrapper.getState();
+        assertGt(totalWeight, 0);
+        assertGt(weightedPrice, 0);
+        assertTrue(wrapper.hasPrice());
+        // Total weight scales by WAD (exact); weightedPrice loses at most 1 wei truncating 0.5e18 * factor / WAD.
+        assertApproxEqAbs(wrapper.getPrice(), 1e15, 1);
+    }
+
+    function test_fullRemovalResetsLastUpdateTime() public {
+        uint64 t0 = uint64(block.timestamp);
+        uint64 epoch = wrapper.update(100e18, 1e18, TAU);
+
+        vm.warp(t0 + 100);
+        wrapper.removeContribution(100e18, 1e18, t0, epoch, TAU);
+
+        (uint256 weightedPrice, uint256 totalWeight, uint64 lastUpdateTime) = wrapper.getState();
+        assertEq(weightedPrice, 0);
+        assertEq(totalWeight, 0);
+        assertEq(lastUpdateTime, 0);
+        assertFalse(wrapper.hasPrice());
+        assertEq(wrapper.getPrice(), 0);
+    }
+
+    function test_removeContributionAfterFullDecayResetsState() public {
+        uint64 t0 = uint64(block.timestamp);
+        uint64 epoch = wrapper.update(100e18, 1e18, TAU);
+
+        vm.warp(t0 + 365 days);
+        wrapper.removeContribution(100e18, 1e18, t0, epoch, TAU);
+
+        (uint256 weightedPrice, uint256 totalWeight, uint64 lastUpdateTime) = wrapper.getState();
+        assertEq(weightedPrice, 0);
+        assertEq(totalWeight, 0);
+        assertEq(lastUpdateTime, 0);
+
+        wrapper.update(250e18, 2e18, TAU);
+        assertEq(wrapper.getPrice(), 250e18);
+    }
+
+    function test_zeroTauReverts() public {
+        vm.expectRevert(PriceAverager.ZeroTau.selector);
+        wrapper.update(100e18, 1e18, 0);
+
+        vm.expectRevert(PriceAverager.ZeroTau.selector);
+        wrapper.removeContribution(100e18, 1e18, uint64(block.timestamp), 0, 0);
+    }
+
+    function test_zeroPriceIgnored() public {
+        wrapper.update(0, 1e18, TAU);
+        assertFalse(wrapper.hasPrice());
+        assertEq(wrapper.getPrice(), 0);
+    }
+
+    function test_sameBlockUpdatesAndRemovalExact() public {
+        uint64 t0 = uint64(block.timestamp);
+        uint64 epoch = wrapper.update(100e18, 2e18, TAU);
+        wrapper.update(200e18, 3e18, TAU);
+        assertEq(wrapper.getPrice(), 160e18);
+
+        wrapper.removeContribution(100e18, 2e18, t0, epoch, TAU);
+        assertEq(wrapper.getPrice(), 200e18);
+    }
+
+    function test_largeAccumulatorDecayUsesMulDivWithoutOverflow() public {
+        uint256 bigPrice = 1e40;
+        uint256 bigWeight = 1e24;
+        uint64 t0 = uint64(block.timestamp);
+        wrapper.update(bigPrice, bigWeight, TAU);
+
+        vm.warp(t0 + 60);
+        wrapper.update(bigPrice, bigWeight, TAU);
+        assertApproxEqRel(wrapper.getPrice(), bigPrice, 1e14);
+    }
+
+    function test_oneWeiRemainingPriceStaysPositiveAfterRemoval() public {
+        uint64 t0 = uint64(block.timestamp);
+        wrapper.update(1, 1e23, TAU);
+        uint64 epoch = wrapper.update(1e29, 1e14, TAU);
+
+        vm.warp(t0 + 100);
+        wrapper.removeContribution(1e29, 1e14, t0, epoch, TAU);
+
+        assertTrue(wrapper.hasPrice());
+        assertEq(wrapper.getPrice(), 1);
+    }
+
+    function test_oneWeiWeightAfterDecayPreservesExactPrice() public {
+        // Explicit constant avoids solc --via-ir rematerializing block.timestamp after vm.warp.
+        uint64 t0 = 1_000;
+        vm.warp(t0);
+        // tau = 2 at dt = 1 gives WAD/2 < F < WAD (0 < F < WAD rounds unscaled weight=1 to 0).
+        wrapper.update(1e18, 1, 2);
+
+        vm.warp(t0 + 1);
+        wrapper.update(1e18, 1, 2);
+
+        assertEq(wrapper.getPrice(), 1e18);
+    }
+
+    function test_discardStaleAccumulatorWhenDecayRoundsEitherToZero() public {
+        uint64 t0 = uint64(block.timestamp);
+        // Sub-WAD price (1 wei) decays its numerator to 0 after 1s even though decay factor > 0.
+        wrapper.update(1, 1, TAU);
+        vm.warp(t0 + 1);
+        wrapper.update(1e18, 1, TAU);
+
+        (uint256 weightedPrice, uint256 totalWeight,) = wrapper.getState();
+        assertEq(weightedPrice, 1e18);
+        assertEq(totalWeight, WAD);
+        assertEq(wrapper.getPrice(), 1e18);
+    }
+
+    function test_sequentialResubmissionsDoNotLeaveResidualWeight() public {
+        uint256 price = 1e18;
+        // Explicit constant prevents solc --via-ir from re-reading warped block.timestamp for t0.
+        uint64 t0 = 1_000;
+        vm.warp(t0);
+        // tau = 2 with dt = 1 yields WAD / 2 < F < WAD (~0.6065e18), where unscaled weight 2 -> 1 while 1 -> 0.
+        uint256 tau = 2;
+
+        uint64 epA = wrapper.update(price, 1, tau);
+        uint64 epB = wrapper.update(price, 1, tau);
+
+        vm.warp(t0 + 1);
+        wrapper.removeContribution(price, 1, t0, epA, tau);
+        wrapper.update(price, 1, tau);
+        wrapper.removeContribution(price, 1, t0, epB, tau);
+        wrapper.update(price, 1, tau);
+
+        (uint256 weightedPrice, uint256 totalWeight,) = wrapper.getState();
+        assertEq(weightedPrice, 2 * price);
+        assertEq(totalWeight, 2 * WAD);
+        assertEq(wrapper.getPrice(), price);
+    }
+
+    function test_sequentialResubmissionsWithDifferentPricesAreExact() public {
+        uint64 t0 = 1_000;
+        vm.warp(t0);
+        uint256 tau = 2;
+
+        uint64 epA = wrapper.update(1e18, 1, tau);
+        uint64 epB = wrapper.update(1e18, 1, tau);
+
+        vm.warp(t0 + 1);
+        wrapper.removeContribution(1e18, 1, t0, epA, tau);
+        wrapper.update(2e18, 1, tau);
+        wrapper.removeContribution(1e18, 1, t0, epB, tau);
+        wrapper.update(4e18, 1, tau);
+
+        (, uint256 totalWeight,) = wrapper.getState();
+        assertEq(totalWeight, 2 * WAD);
+        assertEq(wrapper.getPrice(), 3e18);
+    }
+
+    function test_resetDiscardsPriorEligibilityOnResubmit() public {
+        uint64 t0 = 1_000;
+        vm.warp(t0);
+        uint256 tau = 2;
+
+        // Account A submits (price=1, weight=1); decayed numerator truncates to 0 at t0 + 1.
+        uint64 epA0 = wrapper.update(1, 1, tau);
+
+        vm.warp(t0 + 1);
+        // Account B resets aggregate state when A's decayed weightedPrice rounds to 0.
+        uint64 epB1 = wrapper.update(WAD, 1, tau);
+        // A resubmits WAD in the same block; discarded submission at t0 must not be subtracted.
+        wrapper.removeContribution(1, 1, t0, epA0, tau);
+        uint64 epA1 = wrapper.update(WAD, 1, tau);
+
+        (uint256 weightedPrice, uint256 totalWeight,) = wrapper.getState();
+        assertEq(weightedPrice, 2 * WAD);
+        assertEq(totalWeight, 2 * WAD);
+        assertEq(wrapper.getPrice(), WAD);
+
+        // Contributions submitted in the new epoch remain removable sequentially.
+        vm.warp(t0 + 2);
+        wrapper.removeContribution(WAD, 1, t0 + 1, epB1, tau);
+        wrapper.update(WAD, 1, tau);
+        wrapper.removeContribution(WAD, 1, t0 + 1, epA1, tau);
+        wrapper.update(WAD, 1, tau);
+
+        (uint256 afterWeightedPrice, uint256 afterTotalWeight,) = wrapper.getState();
+        assertEq(afterWeightedPrice, 2 * WAD);
+        assertEq(afterTotalWeight, 2 * WAD);
+        assertEq(wrapper.getPrice(), WAD);
+    }
+
+    function test_sameSecondRemovalAfterResetIgnoresDiscardedAndAllowsPostReset() public {
+        uint64 t0 = 1_000;
+        uint256 tau = 2;
+
+        // Step 1 (t0): A submits (WAD, WAD).
+        vm.warp(t0);
+        uint64 epA0 = wrapper.update(WAD, WAD, tau);
+
+        // Step 2 (t0 + 1): C submits (1, 1).
+        vm.warp(t0 + 1);
+        uint64 epC0 = wrapper.update(1, 1, tau);
+
+        // Step 3 (t0 + 2): B submits (1, 1) before the reset in the same second.
+        vm.warp(t0 + 2);
+        uint64 epB0 = wrapper.update(1, 1, tau);
+
+        // Step 4 (t0 + 2): A removes old entry (triggers _reset due to F*F+1 <= WAD*G) and submits (WAD, 1).
+        wrapper.removeContribution(WAD, WAD, t0, epA0, tau);
+        uint64 epA1 = wrapper.update(WAD, 1, tau);
+
+        // Step 5 (t0 + 2): B resubmits 2*WAD; B's discarded same-second contribution (epB0) must be ignored.
+        wrapper.removeContribution(1, 1, t0 + 2, epB0, tau);
+        uint64 epB1 = wrapper.update(2 * WAD, 1, tau);
+
+        (uint256 weightedPrice, uint256 totalWeight,) = wrapper.getState();
+        assertEq(weightedPrice, 3 * WAD);
+        assertEq(totalWeight, 2 * WAD);
+        assertEq(wrapper.getPrice(), (3 * WAD) / 2);
+
+        // Post-reset submission (epB1) made at t0 + 2 must remain removable in that same second.
+        wrapper.removeContribution(2 * WAD, 1, t0 + 2, epB1, tau);
+        wrapper.update(3 * WAD, 1, tau);
+        // C's discarded t0 + 1 entry (epC0) is also ignored later.
+        wrapper.removeContribution(1, 1, t0 + 1, epC0, tau);
+        // Post-reset submission epA1 remains removable.
+        wrapper.removeContribution(WAD, 1, t0 + 2, epA1, tau);
+        assertEq(wrapper.getPrice(), 3 * WAD);
+    }
+
+    function test_delayedOneWeiUpdateClampsTotalWeight() public {
+        uint64 t0 = 1_000;
+        vm.warp(t0);
+        uint256 tau = 2;
+
+        wrapper.update(1, 2, tau);
+
+        vm.warp(t0 + 1);
+        wrapper.update(1, 1, tau);
+
+        assertTrue(wrapper.hasPrice());
+        assertEq(wrapper.getPrice(), 1);
+    }
+
+    function testFuzz_delayedUpdateImpliesPositivePrice(
+        uint256 p1,
+        uint256 w1,
+        uint256 p2,
+        uint256 w2,
+        uint256 dt,
+        uint256 tau
+    ) public {
+        p1 = bound(p1, 1, 1e30);
+        w1 = bound(w1, 1, 1e24);
+        p2 = bound(p2, 1, 1e30);
+        w2 = bound(w2, 1, 1e24);
+        dt = bound(dt, 0, 30 days);
+        tau = bound(tau, 1, TAU);
+
+        uint64 t0 = 1_000;
+        vm.warp(t0);
+        wrapper.update(p1, w1, tau);
+
+        vm.warp(t0 + dt);
+        wrapper.update(p2, w2, tau);
+
+        assertTrue(wrapper.hasPrice());
+        assertGt(wrapper.getPrice(), 0);
+    }
+
+    function testFuzz_hasPriceImpliesPositivePrice(
+        uint256 p1,
+        uint256 w1,
+        uint256 p2,
+        uint256 w2,
+        uint256 dt
+    ) public {
+        p1 = bound(p1, 1, 1e30);
+        w1 = bound(w1, 1, 1e24);
+        p2 = bound(p2, 1, 1e30);
+        w2 = bound(w2, 1, 1e24);
+        dt = bound(dt, 0, 30 days);
+
+        uint64 t0 = uint64(block.timestamp);
+        wrapper.update(p1, w1, TAU);
+        uint64 ep2 = wrapper.update(p2, w2, TAU);
+
+        vm.warp(t0 + dt);
+        wrapper.removeContribution(p2, w2, t0, ep2, TAU);
+
+        if (wrapper.hasPrice()) {
+            assertGt(wrapper.getPrice(), 0);
+        } else {
+            assertEq(wrapper.getPrice(), 0);
+        }
     }
 }
