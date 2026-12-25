@@ -110,6 +110,87 @@ contract WeightLibTest is Test {
     }
 
     // ──────────────────────────────────────────────────────────────
+    //  computeWeightFromReserves — bypasses priceSell()'s rounding
+    // ──────────────────────────────────────────────────────────────
+
+    function test_fromReserves_matches_computeWeight_at_normal_price() public pure {
+        // Same inputs as test_full_balanced_equal_reserves: price = 100000 at
+        // reserve = 1000e18 implies supply = 1000e18.
+        uint256 reserve = 1000e18;
+        uint256 supply = 1000e18;
+        uint256 w = WeightLib.computeWeightFromReserves(
+            500e18, 500e18, reserve, supply, reserve, supply, 1
+        );
+        assertEq(w, 250e18, "Must match computeWeight's 500/500 equal-reserve result");
+    }
+
+    function test_fromReserves_nonzero_when_priceSell_would_round_to_zero() public pure {
+        // priceSell()-equivalent price = reserve * 100000 / supply < 1 here,
+        // which would floor to 0 and zero out the weight through computeWeight().
+        uint256 bullReserve = 1000e18;
+        uint256 bullSupply = 1000e18;
+        uint256 bearReserve = 1e6; // dust reserve, nonzero, but priceSell() would floor to 0
+        uint256 bearSupply = 1000e18;
+
+        uint256 w = WeightLib.computeWeightFromReserves(
+            500e18, 500e18, bullReserve, bullSupply, bearReserve, bearSupply, 1
+        );
+        assertGt(w, 0, "Weight must stay positive while the reserve is nonzero");
+    }
+
+    function test_fromReserves_matches_computeWeight_with_6_decimal_asset() public pure {
+        // A 6-decimal base token: scale = 10 ** (18 - 6) = 1e12. Coin supply is
+        // always 18-decimal WAD regardless of the asset's own decimals.
+        uint256 scale = 1e12;
+        uint256 reserve = 1000e6;
+        uint256 supply = 1000e18;
+        uint256 price = reserve * 100000 * scale / supply; // priceSell()-equivalent, = 100000
+
+        uint256 oldWeight = WeightLib.computeWeight(500e18, 500e18, price, price, reserve, reserve);
+        uint256 newWeight = WeightLib.computeWeightFromReserves(
+            500e18, 500e18, reserve, supply, reserve, supply, scale
+        );
+        assertEq(
+            newWeight, oldWeight, "6-decimal asset must match the old priceSell()-based result"
+        );
+        assertEq(newWeight, 250e18);
+    }
+
+    function test_fromReserves_unequal_balances_6_decimal_asset() public pure {
+        // scale applied to the reserve before the first division, not after,
+        // so a tiny balance on one side is not floored to 0 before scaling.
+        uint256 scale = 1e12;
+        uint256 reserve = 1000e6;
+        uint256 supply = 1000e18;
+        uint256 price = reserve * 100000 * scale / supply; // priceSell()-equivalent, = 100000
+
+        uint256 oldWeight = WeightLib.computeWeight(100e18, 1e12, price, price, reserve, reserve);
+        uint256 newWeight = WeightLib.computeWeightFromReserves(
+            100e18, 1e12, reserve, supply, reserve, supply, scale
+        );
+        assertEq(newWeight, oldWeight, "Must match the old priceSell()-based result");
+        assertEq(newWeight, 5e11);
+    }
+
+    function test_fromReserves_nonzero_after_1000x_move_3_decimal_asset() public pure {
+        uint256 sup = 1000e18;
+        uint256 w = WeightLib.computeWeightFromReserves(sup, sup, 999999, sup, 1, sup, 1e15);
+        assertGt(w, 0, "Weight must stay positive after a 1000x move on a low-decimal asset");
+        assertEq(w, 999999e9);
+    }
+
+    function test_fromReserves_zero_reserve_is_zero_weight() public pure {
+        uint256 w = WeightLib.computeWeightFromReserves(500e18, 500e18, 0, 500e18, 0, 500e18, 1);
+        assertEq(w, 0, "Zero reserves on both sides -> zero weight");
+    }
+
+    function test_fromReserves_one_sided_is_zero_weight() public pure {
+        uint256 w =
+            WeightLib.computeWeightFromReserves(1000e18, 0, 1000e18, 1000e18, 1000e18, 1000e18, 1);
+        assertEq(w, 0, "One-sided holder -> zero weight");
+    }
+
+    // ──────────────────────────────────────────────────────────────
     //  Fuzz tests
     // ──────────────────────────────────────────────────────────────
 

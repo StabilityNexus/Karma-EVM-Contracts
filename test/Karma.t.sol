@@ -162,6 +162,22 @@ contract KarmaTest is Test {
         karma.submitPrice(67000e18);
     }
 
+    function test_submitPrice_succeeds_when_priceSell_rounds_to_zero() public {
+        // Drain the bear reserve to a level where priceSell() floors to 0
+        // (reserve * DENOMINATOR / supply < 1) while the reserve itself is
+        // still nonzero.
+        baseToken.burn(address(bearCoin), baseToken.balanceOf(address(bearCoin)));
+        baseToken.mint(address(bearCoin), 1e9);
+        assertEq(bearCoin.priceSell(), 0, "priceSell() should have rounded to zero");
+
+        uint256 weight = karma.getWeight(address(this));
+        assertGt(weight, 0, "weight must stay positive when the reserve is nonzero");
+
+        karma.submitPrice(67000e18);
+        (, uint256 storedWeight,) = karma.getSubmission(address(this));
+        assertEq(storedWeight, weight);
+    }
+
     // -- readValue — weighted average --
 
     function test_readValue_no_submissions_returns_zero() public view {
