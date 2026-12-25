@@ -68,11 +68,11 @@ library WeightLib {
         uint256 totalReserve = bullReserve + bearReserve;
         if (totalReserve == 0) return 0;
 
-        uint256 normBull = Math.mulDiv(bullBalance, bullReserve, bullSupply);
-        normBull = Math.mulDiv(normBull, bearReserve, totalReserve) * scale;
+        uint256 normBull = Math.mulDiv(bullBalance, bullReserve * scale, bullSupply);
+        normBull = Math.mulDiv(normBull, bearReserve, totalReserve);
 
-        uint256 normBear = Math.mulDiv(bearBalance, bearReserve, bearSupply);
-        normBear = Math.mulDiv(normBear, bullReserve, totalReserve) * scale;
+        uint256 normBear = Math.mulDiv(bearBalance, bearReserve * scale, bearSupply);
+        normBear = Math.mulDiv(normBear, bullReserve, totalReserve);
 
         weight = normBull < normBear ? normBull : normBear;
     }

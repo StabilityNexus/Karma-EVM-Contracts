@@ -156,6 +156,29 @@ contract WeightLibTest is Test {
         assertEq(newWeight, 250e18);
     }
 
+    function test_fromReserves_unequal_balances_6_decimal_asset() public pure {
+        // scale applied to the reserve before the first division, not after,
+        // so a tiny balance on one side is not floored to 0 before scaling.
+        uint256 scale = 1e12;
+        uint256 reserve = 1000e6;
+        uint256 supply = 1000e18;
+        uint256 price = reserve * 100000 * scale / supply; // priceSell()-equivalent, = 100000
+
+        uint256 oldWeight = WeightLib.computeWeight(100e18, 1e12, price, price, reserve, reserve);
+        uint256 newWeight = WeightLib.computeWeightFromReserves(
+            100e18, 1e12, reserve, supply, reserve, supply, scale
+        );
+        assertEq(newWeight, oldWeight, "Must match the old priceSell()-based result");
+        assertEq(newWeight, 5e11);
+    }
+
+    function test_fromReserves_nonzero_after_1000x_move_3_decimal_asset() public pure {
+        uint256 sup = 1000e18;
+        uint256 w = WeightLib.computeWeightFromReserves(sup, sup, 999999, sup, 1, sup, 1e15);
+        assertGt(w, 0, "Weight must stay positive after a 1000x move on a low-decimal asset");
+        assertEq(w, 999999e9);
+    }
+
     function test_fromReserves_zero_reserve_is_zero_weight() public pure {
         uint256 w = WeightLib.computeWeightFromReserves(500e18, 500e18, 0, 500e18, 0, 500e18, 1);
         assertEq(w, 0, "Zero reserves on both sides -> zero weight");
