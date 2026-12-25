@@ -16,9 +16,9 @@ interface IPredictionPoolReader {
     function bearCoin() external view returns (address);
 }
 
-// Minimal read interface for Coin price queries.
+// Minimal read interface for Coin-specific data not on IERC20.
 interface ICoinReader {
-    function priceSell() external view returns (uint256);
+    function assetDecimals() external view returns (uint8);
 }
 
 // Permissionless on-chain price-discovery oracle.
@@ -117,13 +117,14 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
             revert InsufficientBalance(totalBalance, minTotalBalance);
         }
 
-        uint256 bullPrice = ICoinReader(bullCoin).priceSell();
-        uint256 bearPrice = ICoinReader(bearCoin).priceSell();
+        uint256 bullSupply = IERC20(bullCoin).totalSupply();
+        uint256 bearSupply = IERC20(bearCoin).totalSupply();
         uint256 bullReserve = baseToken.balanceOf(bullCoin);
         uint256 bearReserve = baseToken.balanceOf(bearCoin);
+        uint256 scale = 10 ** (18 - ICoinReader(bullCoin).assetDecimals());
 
-        uint256 weight = WeightLib.computeWeight(
-            bullBalance, bearBalance, bullPrice, bearPrice, bullReserve, bearReserve
+        uint256 weight = WeightLib.computeWeightFromReserves(
+            bullBalance, bearBalance, bullReserve, bullSupply, bearReserve, bearSupply, scale
         );
 
         if (weight < 1) revert ZeroWeight();
@@ -157,13 +158,14 @@ contract Karma is IOracle, IKarmaOracle, ReentrancyGuard {
         uint256 bullBalance = IERC20(bullCoin).balanceOf(user);
         uint256 bearBalance = IERC20(bearCoin).balanceOf(user);
 
-        uint256 bullPrice = ICoinReader(bullCoin).priceSell();
-        uint256 bearPrice = ICoinReader(bearCoin).priceSell();
+        uint256 bullSupply = IERC20(bullCoin).totalSupply();
+        uint256 bearSupply = IERC20(bearCoin).totalSupply();
         uint256 bullReserve = baseToken.balanceOf(bullCoin);
         uint256 bearReserve = baseToken.balanceOf(bearCoin);
+        uint256 scale = 10 ** (18 - ICoinReader(bullCoin).assetDecimals());
 
-        weight = WeightLib.computeWeight(
-            bullBalance, bearBalance, bullPrice, bearPrice, bullReserve, bearReserve
+        weight = WeightLib.computeWeightFromReserves(
+            bullBalance, bearBalance, bullReserve, bullSupply, bearReserve, bearSupply, scale
         );
     }
 

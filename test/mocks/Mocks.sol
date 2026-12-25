@@ -11,6 +11,10 @@ contract MockBaseToken is ERC20 {
     function mint(address to, uint256 amount) external {
         _mint(to, amount);
     }
+
+    function burn(address from, uint256 amount) external {
+        _burn(from, amount);
+    }
 }
 
 // MockFeeOnTransferToken — Simulates fee-on-transfer token with configurable fees
@@ -98,6 +102,10 @@ contract MockCoin is ERC20 {
         uint256 supply = totalSupply();
         if (supply == 0) return DENOMINATOR;
         return (asset.balanceOf(address(this)) * DENOMINATOR) / supply;
+    }
+
+    function assetDecimals() external pure returns (uint8) {
+        return 18;
     }
 }
 

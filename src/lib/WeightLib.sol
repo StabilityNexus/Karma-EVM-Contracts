@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AEL
 pragma solidity ^0.8.23;
 
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
+
 // Neutrality weight for Karma oracle submissions.
 //
 // Weight = min(normalizedBull, normalizedBear)
@@ -45,6 +47,33 @@ library WeightLib {
         normBear = (normBear * bullReserve) / totalReserve;
 
         // weight = min(normBull, normBear) — no denominator; magnitude is preserved.
+        weight = normBull < normBear ? normBull : normBear;
+    }
+
+    // Full weight computed directly from reserve and supply, instead of through
+    // a coin's priceSell(), which floors to whole COIN_DENOMINATOR units and can
+    // round a nonzero reserve down to a price of 0, zeroing every holder's weight.
+    function computeWeightFromReserves(
+        uint256 bullBalance,
+        uint256 bearBalance,
+        uint256 bullReserve,
+        uint256 bullSupply,
+        uint256 bearReserve,
+        uint256 bearSupply,
+        uint256 scale
+    ) internal pure returns (uint256 weight) {
+        if (bullBalance == 0 && bearBalance == 0) return 0;
+        if (bullSupply == 0 || bearSupply == 0) return 0;
+
+        uint256 totalReserve = bullReserve + bearReserve;
+        if (totalReserve == 0) return 0;
+
+        uint256 normBull = Math.mulDiv(bullBalance, bullReserve, bullSupply);
+        normBull = Math.mulDiv(normBull, bearReserve, totalReserve) * scale;
+
+        uint256 normBear = Math.mulDiv(bearBalance, bearReserve, bearSupply);
+        normBear = Math.mulDiv(normBear, bullReserve, totalReserve) * scale;
+
         weight = normBull < normBear ? normBull : normBear;
     }
 
