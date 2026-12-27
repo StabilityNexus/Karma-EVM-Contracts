@@ -25,9 +25,12 @@ contract ChainlinkOracle is IOracle {
         (, int256 answer,, uint256 updatedAt, uint80 answeredInRound) = priceFeed.latestRoundData();
         if (answer <= 0 || updatedAt == 0 || answeredInRound == 0) revert InvalidPrice();
 
-        uint256 price = uint256(answer);
-        if (feedDecimals <= 18) return price * 10 ** (18 - feedDecimals);
-        return price / 10 ** (feedDecimals - 18);
+        uint256 scaled = uint256(answer);
+        if (feedDecimals <= 18) scaled *= 10 ** (18 - feedDecimals);
+        else scaled /= 10 ** (feedDecimals - 18);
+
+        if (scaled == 0) revert InvalidPrice();
+        return scaled;
     }
 
     function readValueInterval()
@@ -63,10 +66,13 @@ contract ChainlinkOracle is IOracle {
     {
         (roundId, answer, startedAt, updatedAt, answeredInRound) = priceFeed.latestRoundData();
         if (answer <= 0) revert InvalidPrice();
+
         uint256 scaled = uint256(answer);
         // slither-disable-next-line divide-before-multiply
         if (feedDecimals <= 18) scaled *= 10 ** (18 - feedDecimals);
         else scaled /= 10 ** (feedDecimals - 18);
+
+        if (scaled == 0 || scaled > uint256(type(int256).max)) revert InvalidPrice();
         answer = int256(scaled);
     }
 
