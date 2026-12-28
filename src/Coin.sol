@@ -185,6 +185,7 @@ contract Coin is ERC20, ReentrancyGuard {
 
         asset.safeTransferFrom(msg.sender, address(this), amountAsset);
         (devAmount, creatorAmount) = _sendFees(vaultAmount, devAmount, creatorAmount);
+        totalFees = vaultAmount + devAmount + creatorAmount;
         _mint(receiver, amountCoin);
 
         cumulativeVolume += amountAsset;
@@ -243,6 +244,7 @@ contract Coin is ERC20, ReentrancyGuard {
 
         _burn(msg.sender, amountCoin);
         (devAmount, creatorAmount) = _sendFees(vaultAmount, devAmount, creatorAmount);
+        totalFees = vaultAmount + devAmount + creatorAmount;
         asset.safeTransfer(msg.sender, amountAsset);
 
         cumulativeVolume += amountBeforeFees;

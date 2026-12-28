@@ -178,31 +178,80 @@ contract BlockedFeeReceiverTest is Test {
         private
         returns (uint256 out, uint256 reserve, uint256 dev, uint256 creatorFee)
     {
+        uint256 coinFeesBefore = bull.cumulativeFees();
+        (, uint256 poolFeesBefore,) = pool.getPoolCounters();
         vm.recordLogs();
         out = _sellHalf();
         reserve = token.balanceOf(address(bull));
+        uint256 totalFee;
+        uint256 vaultFee;
+        uint256 feePaid;
         uint256 reserveAfter;
-        (dev, creatorFee, reserveAfter) = _readTradeLogs(Coin.Burn.selector);
+        (totalFee, vaultFee, dev, creatorFee, feePaid, reserveAfter) =
+            _readTradeLogs(Coin.Burn.selector);
         assertEq(reserveAfter, reserve, "Burn event reserveAfter matches balance");
+        _assertFeeAccounting(
+            coinFeesBefore, poolFeesBefore, totalFee, vaultFee, feePaid, dev, creatorFee
+        );
     }
 
     function _buyAndReadFees()
         private
         returns (uint256 minted, uint256 reserve, uint256 dev, uint256 creatorFee)
     {
+        uint256 coinFeesBefore = bull.cumulativeFees();
+        (, uint256 poolFeesBefore,) = pool.getPoolCounters();
         vm.recordLogs();
         vm.prank(trader);
         minted = bull.buy(trader, 100e18);
         reserve = token.balanceOf(address(bull));
+        uint256 totalFee;
+        uint256 vaultFee;
+        uint256 feePaid;
         uint256 reserveAfter;
-        (dev, creatorFee, reserveAfter) = _readTradeLogs(Coin.Mint.selector);
+        (totalFee, vaultFee, dev, creatorFee, feePaid, reserveAfter) =
+            _readTradeLogs(Coin.Mint.selector);
         assertEq(reserveAfter, reserve, "Mint event reserveAfter matches balance");
+        _assertFeeAccounting(
+            coinFeesBefore, poolFeesBefore, totalFee, vaultFee, feePaid, dev, creatorFee
+        );
+    }
+
+    function _assertFeeAccounting(
+        uint256 coinFeesBefore,
+        uint256 poolFeesBefore,
+        uint256 totalFee,
+        uint256 vaultFee,
+        uint256 feePaid,
+        uint256 dev,
+        uint256 creatorFee
+    ) private view {
+        assertEq(feePaid, totalFee, "trade event feePaid must equal actual fees");
+        assertEq(
+            totalFee, vaultFee + dev + creatorFee, "FeeDistribution total must equal its parts"
+        );
+        assertEq(
+            bull.cumulativeFees() - coinFeesBefore,
+            totalFee,
+            "coin cumulativeFees must count actual fees"
+        );
+        (, uint256 poolFeesAfter,) = pool.getPoolCounters();
+        assertEq(
+            poolFeesAfter - poolFeesBefore, totalFee, "pool cumulativeFees must count actual fees"
+        );
     }
 
     function _readTradeLogs(bytes32 tradeSelector)
         private
         view
-        returns (uint256 dev, uint256 creatorFee, uint256 reserveAfter)
+        returns (
+            uint256 totalFee,
+            uint256 vaultFee,
+            uint256 dev,
+            uint256 creatorFee,
+            uint256 feePaid,
+            uint256 reserveAfter
+        )
     {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bool foundTrade;
@@ -210,13 +259,13 @@ contract BlockedFeeReceiverTest is Test {
             if (logs[i].emitter != address(bull)) continue;
             if (logs[i].topics[0] == tradeSelector) {
                 foundTrade = true;
-                (,,,, reserveAfter,) = abi.decode(
+                (,,,, reserveAfter, feePaid) = abi.decode(
                     logs[i].data, (uint256, uint256, uint256, uint256, uint256, uint256)
                 );
             } else if (logs[i].topics[0] == Coin.FeeDistribution.selector) {
                 // Data: blockNumber, totalFeeAmount, vaultFeeAmount, devFeeAmount,
                 // creatorFeeAmount, accumulatorVault, timestamp.
-                (,,, dev, creatorFee,,) = abi.decode(
+                (, totalFee, vaultFee, dev, creatorFee,,) = abi.decode(
                     logs[i].data, (uint256, uint256, uint256, uint256, uint256, address, uint256)
                 );
             }
