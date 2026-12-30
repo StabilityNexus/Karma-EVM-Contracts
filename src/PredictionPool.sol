@@ -233,20 +233,10 @@ contract PredictionPool is Ownable2Step {
             return;
         }
 
-        uint256 adjustedBull = Math.mulDiv(bullBefore, newPrice, oldPrice);
-        uint256 adjustedBear = Math.mulDiv(bearBefore, oldPrice, newPrice);
-        uint256 denominator = adjustedBull + adjustedBear;
-        // slither-disable-next-line incorrect-equality
-        if (denominator == 0) return;
-
+        uint256 bullTarget =
+            _computeBullTarget(bullBefore, bearBefore, totalReserves, oldPrice, newPrice);
         previousPrice = newPrice;
 
-        uint256 bullTarget = Math.mulDiv(totalReserves, adjustedBull, denominator);
-        // A side left with 0 reserve gets 0 from every later rebalance, so keep 1 wei.
-        // slither-disable-next-line incorrect-equality
-        if (bullTarget == 0 && bullBefore > 0) bullTarget = 1;
-        // slither-disable-next-line incorrect-equality
-        else if (bullTarget == totalReserves && bearBefore > 0) bullTarget = totalReserves - 1;
         uint256 transferAmount = 0;
         bool toBull = bullTarget > bullBefore;
         if (toBull) {
@@ -257,9 +247,11 @@ contract PredictionPool is Ownable2Step {
             bullCoin.transferReserveToOther(transferAmount);
         }
 
-        uint256 percentChange = Math.mulDiv(
-            newPrice > oldPrice ? newPrice - oldPrice : oldPrice - newPrice, 10_000, oldPrice
-        );
+        uint256 priceDiff = newPrice > oldPrice ? newPrice - oldPrice : oldPrice - newPrice;
+        uint256 percentChange = oldPrice < 10_000
+            && priceDiff > Math.mulDiv(type(uint256).max, oldPrice, 10_000)
+            ? type(uint256).max
+            : Math.mulDiv(priceDiff, 10_000, oldPrice);
 
         // Since baseToken is restricted to exact-transfer tokens, post-transfer reserves
         // match the arithmetic delta exactly without redundant external balanceOf staticcalls.
@@ -314,6 +306,79 @@ contract PredictionPool is Ownable2Step {
         totalReserves = bullReserves + bearReserves;
         currentPrice = oracle.readValue();
         lastPrice = previousPrice;
+    }
+
+    function _computeBullTarget(
+        uint256 bullBefore,
+        uint256 bearBefore,
+        uint256 totalReserves,
+        uint256 oldPrice,
+        uint256 newPrice
+    ) internal pure returns (uint256 bullTarget) {
+        // slither-disable-next-line incorrect-equality
+        if (bullBefore == 0) return 0;
+        // slither-disable-next-line incorrect-equality
+        if (bearBefore == 0) return totalReserves;
+
+        bool bullOverflows = bullBefore > oldPrice
+            && newPrice > Math.mulDiv(type(uint256).max, oldPrice, bullBefore);
+        bool bearOverflows = bearBefore > newPrice
+            && oldPrice > Math.mulDiv(type(uint256).max, newPrice, bearBefore);
+
+        uint256 adjustedBull;
+        uint256 adjustedBear;
+
+        if (bullOverflows) {
+            // newPrice > oldPrice here, so adjustedBear cannot overflow.
+            adjustedBear = Math.mulDiv(bearBefore, oldPrice, newPrice);
+            // slither-disable-next-line incorrect-equality
+            if (adjustedBear == 0) return totalReserves - 1;
+
+            uint256 scaledBullBefore = bullBefore;
+            while (
+                scaledBullBefore > oldPrice
+                    && newPrice > Math.mulDiv(type(uint256).max, oldPrice, scaledBullBefore)
+            ) {
+                scaledBullBefore >>= 1;
+                adjustedBear >>= 1;
+            }
+            // slither-disable-next-line incorrect-equality
+            if (adjustedBear == 0) return totalReserves - 1;
+            adjustedBull = Math.mulDiv(scaledBullBefore, newPrice, oldPrice);
+        } else if (bearOverflows) {
+            // oldPrice > newPrice here, so adjustedBull cannot overflow.
+            adjustedBull = Math.mulDiv(bullBefore, newPrice, oldPrice);
+            // slither-disable-next-line incorrect-equality
+            if (adjustedBull == 0) return 1;
+
+            uint256 scaledBearBefore = bearBefore;
+            while (
+                scaledBearBefore > newPrice
+                    && oldPrice > Math.mulDiv(type(uint256).max, newPrice, scaledBearBefore)
+            ) {
+                scaledBearBefore >>= 1;
+                adjustedBull >>= 1;
+            }
+            // slither-disable-next-line incorrect-equality
+            if (adjustedBull == 0) return 1;
+            adjustedBear = Math.mulDiv(scaledBearBefore, oldPrice, newPrice);
+        } else {
+            adjustedBull = Math.mulDiv(bullBefore, newPrice, oldPrice);
+            adjustedBear = Math.mulDiv(bearBefore, oldPrice, newPrice);
+        }
+
+        if (adjustedBull > type(uint256).max - adjustedBear) {
+            adjustedBull >>= 1;
+            adjustedBear >>= 1;
+        }
+
+        uint256 denominator = adjustedBull + adjustedBear;
+        bullTarget = Math.mulDiv(totalReserves, adjustedBull, denominator);
+        // A side left with 0 reserve gets 0 from every later rebalance, so keep 1 wei.
+        // slither-disable-next-line incorrect-equality
+        if (bullTarget == 0) bullTarget = 1;
+        // slither-disable-next-line incorrect-equality
+        else if (bullTarget == totalReserves) bullTarget = totalReserves - 1;
     }
 
     function _checkOracle(address oracle_) internal view {

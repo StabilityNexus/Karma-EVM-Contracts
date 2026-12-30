@@ -600,4 +600,63 @@ contract MockFeed is IAggregatorV3 {
 
             assertEq(pool.previousPrice(), oldPrice);
         }
+
+        function test_rebalanceExtremePriceSpikeDoesNotOverflow() public {
+            initialOracle.setValue(type(uint256).max);
+            pool.rebalance();
+
+            assertEq(pool.previousPrice(), type(uint256).max);
+            assertEq(baseToken.balanceOf(address(bull)), INITIAL_DEPOSIT - 1);
+            assertEq(baseToken.balanceOf(address(bear)), 1);
+
+            // Trading still works after extreme spike.
+            baseToken.mint(trader, 10e18);
+            vm.startPrank(trader);
+            baseToken.approve(address(bull), 10e18);
+            uint256 bought = bull.buy(trader, 10e18);
+            assertGt(bought, 0);
+            assertGt(bull.sell(bought / 2), 0);
+            vm.stopPrank();
+        }
+
+        function test_rebalanceExtremePriceDropDoesNotOverflow() public {
+            initialOracle.setValue(type(uint256).max);
+            pool.rebalance();
+
+            initialOracle.setValue(1);
+            pool.rebalance();
+
+            assertEq(pool.previousPrice(), 1);
+            assertEq(baseToken.balanceOf(address(bull)), 1);
+            assertEq(baseToken.balanceOf(address(bear)), INITIAL_DEPOSIT - 1);
+
+            // Trading still works after extreme drop.
+            baseToken.mint(trader, 10e18);
+            vm.startPrank(trader);
+            baseToken.approve(address(bear), 10e18);
+            uint256 bought = bear.buy(trader, 10e18);
+            assertGt(bought, 0);
+            assertGt(bear.sell(bought / 2), 0);
+            vm.stopPrank();
+        }
+
+        function testFuzz_rebalanceNeverOverflows(uint256 firstPrice, uint256 secondPrice) public {
+            firstPrice = bound(firstPrice, 1, type(uint256).max);
+            secondPrice = bound(secondPrice, 1, type(uint256).max);
+
+            initialOracle.setValue(firstPrice);
+            pool.rebalance();
+            assertEq(pool.previousPrice(), firstPrice);
+
+            initialOracle.setValue(secondPrice);
+            pool.rebalance();
+            assertEq(pool.previousPrice(), secondPrice);
+
+            assertGe(baseToken.balanceOf(address(bull)), 1);
+            assertGe(baseToken.balanceOf(address(bear)), 1);
+            assertEq(
+                baseToken.balanceOf(address(bull)) + baseToken.balanceOf(address(bear)),
+                INITIAL_DEPOSIT
+            );
+        }
     }
