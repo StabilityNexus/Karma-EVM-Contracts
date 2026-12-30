@@ -206,10 +206,21 @@ contract PredictionPool is Ownable2Step {
     function updateOracle(address newOracle) external onlyOwner {
         _checkOracle(newOracle);
         address previousOracle = address(oracle);
-        oracle = IOracle(newOracle);
+        uint256 oldPrice = previousPrice;
         uint256 currentPrice = IOracle(newOracle).readValue();
+
+        // Read the outgoing oracle with a bounded 32-byte buffer so reverting, malformed, or
+        // oversized payloads cannot OOG or block replacement. State writes precede transfers (CEI).
+        uint256 pendingPrice = _readOutgoingOracle(previousOracle);
+
+        oracle = IOracle(newOracle);
         // A different oracle must not inherit the old oracle's price as its baseline.
         if (currentPrice > 0 || newOracle != previousOracle) previousPrice = currentPrice;
+
+        if (pendingPrice != 0 && oldPrice != 0 && pendingPrice != oldPrice) {
+            _rebalanceReserves(oldPrice, pendingPrice, false);
+        }
+
         emit OracleUpdated(previousOracle, newOracle);
     }
 
@@ -224,22 +235,29 @@ contract PredictionPool is Ownable2Step {
         }
         if (newPrice == oldPrice) return;
 
+        _rebalanceReserves(oldPrice, newPrice, true);
+    }
+
+    function _rebalanceReserves(uint256 oldPrice, uint256 newPrice, bool updateBaseline) internal {
         uint256 bullBefore = baseToken.balanceOf(address(bullCoin));
         uint256 bearBefore = baseToken.balanceOf(address(bearCoin));
         uint256 totalReserves = bullBefore + bearBefore;
         // slither-disable-next-line incorrect-equality
         if (totalReserves == 0) {
-            previousPrice = newPrice;
+            if (updateBaseline) previousPrice = newPrice;
             return;
         }
 
+        if (!updateBaseline && !_canSettle(bullBefore, bearBefore, oldPrice, newPrice)) return;
+
         uint256 adjustedBull = Math.mulDiv(bullBefore, newPrice, oldPrice);
         uint256 adjustedBear = Math.mulDiv(bearBefore, oldPrice, newPrice);
+        if (!updateBaseline && adjustedBull > type(uint256).max - adjustedBear) return;
         uint256 denominator = adjustedBull + adjustedBear;
         // slither-disable-next-line incorrect-equality
         if (denominator == 0) return;
 
-        previousPrice = newPrice;
+        if (updateBaseline) previousPrice = newPrice;
 
         uint256 bullTarget = Math.mulDiv(totalReserves, adjustedBull, denominator);
         // A side left with 0 reserve gets 0 from every later rebalance, so keep 1 wei.
@@ -314,6 +332,35 @@ contract PredictionPool is Ownable2Step {
         totalReserves = bullReserves + bearReserves;
         currentPrice = oracle.readValue();
         lastPrice = previousPrice;
+    }
+
+    function _canSettle(uint256 bullBefore, uint256 bearBefore, uint256 oldPrice, uint256 newPrice)
+        internal
+        pure
+        returns (bool)
+    {
+        if (newPrice > oldPrice && bullBefore > Math.mulDiv(type(uint256).max, oldPrice, newPrice))
+        {
+            return false;
+        }
+        if (oldPrice > newPrice && bearBefore > Math.mulDiv(type(uint256).max, newPrice, oldPrice))
+        {
+            return false;
+        }
+        uint256 diff = newPrice > oldPrice ? newPrice - oldPrice : oldPrice - newPrice;
+        if (oldPrice < 10_000 && diff > Math.mulDiv(type(uint256).max, oldPrice, 10_000)) {
+            return false;
+        }
+        return true;
+    }
+
+    function _readOutgoingOracle(address oracleAddress) internal view returns (uint256 price) {
+        bytes4 selector = IOracle.readValue.selector;
+        assembly ("memory-safe") {
+            mstore(0x00, selector)
+            let ok := staticcall(gas(), oracleAddress, 0x00, 0x04, 0x00, 0x20)
+            if and(ok, eq(returndatasize(), 0x20)) { price := mload(0x00) }
+        }
     }
 
     function _checkOracle(address oracle_) internal view {
